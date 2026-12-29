@@ -34,6 +34,7 @@ from app.models.categories import Category
 from app.models.category_group import CategoryGroup
 
 from app.repository.external_api_repository import ExternalApiRepository
+from app.utils.textil_replacer import replace_stoff_in_variation
 
 from app.schemas.product_response import (
     ExternalCategoryAttributesResponse,
@@ -129,7 +130,8 @@ class ExternalService:
         )
 
         data = await self.client.get_products(payload, controller)
-        
+        data = self._with_textil(data)
+
         if payload.sku is None:
             return data
         logger.info(f"Sending request to get_shipping_profile_for_product")
@@ -143,7 +145,7 @@ class ExternalService:
             shipping_profile_id = data2["shippingProfileId"]
             
             logger.info(
-                "OTTO get_products response:\n%s\n and shipping_profile_id:%s",
+                "get_products response (after Textil replacement):\n%s\n and shipping_profile_id:%s",
                 format_log_payload(data),
                 shipping_profile_id
             )
@@ -154,6 +156,18 @@ class ExternalService:
             
         return {**data, "shipping_profile_id": data2}
             
+    def _with_textil(self, data: Any) -> Any:
+        """Наружу отдаём "Textil" вместо "Stoff"; в OTTO ничего не записывается."""
+        try:
+            result = deepcopy(data)
+            for variation in self._product_variations(result):
+                replace_stoff_in_variation(variation)
+        except Exception:
+            # Внешние сервисы должны получить товары, даже если замена сломалась.
+            logger.exception("Stoff->Textil replacement failed, returning OTTO data as is")
+            return data
+        return result
+
     async def create_or_update_product(
         self,
         payload: CreateOrUpdateProductVariationRequest,
